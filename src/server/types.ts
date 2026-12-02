@@ -18,5 +18,6 @@ export interface RegisteredDevice {
   port: number;
   authToken: string;
   serverProcess: Subproc;
+  cdpPort?: number; // Android Chrome DevTools forward owned by this server
   tunnelProcess?: Subproc; // iOS real devices only
 }

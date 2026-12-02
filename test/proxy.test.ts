@@ -46,6 +46,9 @@ beforeAll(() => {
         case "/error-500":
           return new Response("Internal server error", { status: 500 });
 
+        case "/slow":
+          return new Promise<Response>(() => {});
+
         default:
           return new Response("Not found", { status: 404 });
       }
@@ -55,6 +58,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   requestCount = 0;
+  delete process.env.MDMS_REQUEST_TIMEOUT_MS;
   // Ensure our test device is registered fresh each test
   removeDevice(DEVICE_ID);
   setDevice({
@@ -131,6 +135,11 @@ describe("error handling", () => {
     expect(requestCount).toBe(1);
   });
 });
+
+  test("aborts requests at the configured timeout", async () => {
+    process.env.MDMS_REQUEST_TIMEOUT_MS = "10";
+    await expect(proxyGet(DEVICE_ID, "/slow")).rejects.toThrow();
+  });
 
 describe("connection error", () => {
   test("throws when device server is unreachable", async () => {

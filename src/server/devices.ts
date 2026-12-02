@@ -305,26 +305,20 @@ export async function cleanupDevice(device: RegisteredDevice): Promise<void> {
     );
     await rmReverse.exited;
 
-    // Remove ALL ADB forwards for this device (not just registered ports)
-    try {
-      const listProc = spawn(["adb", "-s", device.id, "forward", "--list"], { stdout: "pipe", stderr: "ignore" });
-      const output = await new Response(listProc.stdout).text();
-      await listProc.exited;
-      const removes: Promise<number>[] = [];
-      for (const line of output.split("\n")) {
-        // adb forward --list returns ALL devices; only remove ours
-        if (!line.startsWith(device.id + " ")) continue;
-        const match = line.match(/^\S+\s+(tcp:\d+)/);
-        if (match) {
-          removes.push(
-            spawn(["adb", "-s", device.id, "forward", "--remove", match[1]], {
-              stdout: "ignore", stderr: "ignore",
-            }).exited,
-          );
-        }
-      }
-      await Promise.allSettled(removes);
-    } catch { /* adb not available */ }
+    // Remove only forwards owned by this server. Other tooling may rely on
+    // device forwards, notably Frida Gadget on tcp:27042.
+    const ownedPorts = [device.port, device.cdpPort].filter(
+      (port): port is number => port !== undefined,
+    );
+    await Promise.allSettled(
+      ownedPorts.map(
+        (port) =>
+          spawn(["adb", "-s", device.id, "forward", "--remove", `tcp:${port}`], {
+            stdout: "ignore",
+            stderr: "ignore",
+          }).exited,
+      ),
+    );
   } else if (device.platform === "ios") {
     // Delete port lock file
     try {

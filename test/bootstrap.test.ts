@@ -277,6 +277,7 @@ describe("bootstrapAndroid", () => {
     expect(dev.platform).toBe("android");
     expect(dev.port).toBeGreaterThanOrEqual(18000);
     expect(dev.authToken).toHaveLength(64); // 32 random bytes → 64 hex chars
+    expect(dev.cdpPort).toBe(19222);
 
     // Verify APK installs happened
     const installCalls = spawnCalls.filter((c) => c.join(" ").includes("install"));
@@ -297,6 +298,21 @@ describe("bootstrapAndroid", () => {
     expect(cdpForward).toHaveLength(1);
     const cdpReverse = spawnCalls.filter((c) => c.join(" ").includes("reverse tcp:9222 tcp:19222"));
     expect(cdpReverse).toHaveLength(1);
+  });
+
+  test("fails when a driver APK cannot be installed", async () => {
+    spawnSpy = spyOn(Bun, "spawn").mockImplementation((cmd: unknown) => {
+      const args = (cmd as string[]).join(" ");
+      if (args.includes("adb") && args.includes("devices") && !args.includes("-s")) {
+        return mockSubprocess("List of devices attached\ninstall-fail\tdevice\n");
+      }
+      if (args.includes("forward --list")) return mockSubprocess("");
+      if (args.includes("shell ls /data/local/tmp/.mds_auth_")) return mockSubprocess("", 1);
+      if (args.includes(" install ")) return mockSubprocess("", 1);
+      return mockSubprocess("");
+    });
+
+    await expect(ensureDevice("install-fail")).rejects.toThrow("exit 1");
   });
 
   test("throws when CDP forward port allocation fails", async () => {
@@ -639,13 +655,18 @@ describe("cleanupStaleAndroid", () => {
       if (argsStr.includes("adb") && argsStr.includes("devices") && !argsStr.includes("-s")) {
         return mockSubprocess(`List of devices attached\nstale-dev\tdevice\n`);
       }
-      // cleanupStaleAndroid: adb -s stale-dev forward --list
-      if (argsStr.includes("-s stale-dev") && argsStr.includes("forward --list")) {
-        return mockSubprocess("stale-dev tcp:9999 tcp:9999\nstale-dev tcp:8888 tcp:8888\n");
+      // cleanupStaleAndroid: marker files identify MCP-owned forwarding ports.
+      if (argsStr.includes("shell ls /data/local/tmp/.mds_auth_")) {
+        return mockSubprocess(
+          "/data/local/tmp/.mds_auth_9999\n/data/local/tmp/.mds_auth_8888\n",
+        );
       }
-      // allocateAndroidPort: adb forward --list (global, no -s)
+      // Port allocation still sees unrelated forwards, including Frida.
       if (argsStr.includes("forward --list")) {
-        return mockSubprocess("");
+        return mockSubprocess(
+          "stale-dev tcp:27042 tcp:27042\n" +
+          "stale-dev tcp:19222 localabstract:chrome_devtools_remote\n",
+        );
       }
       // CDP port allocation
       if (argsStr.includes("forward tcp:0")) {
@@ -661,9 +682,11 @@ describe("cleanupStaleAndroid", () => {
 
     // force-stop should have been called
     expect(spawnCalls.some((c) => c.join(" ").includes("force-stop"))).toBe(true);
-    // stale forwards should have been removed
-    expect(spawnCalls.some((c) => c.join(" ").includes("--remove") && c.join(" ").includes("tcp:9999"))).toBe(true);
-    expect(spawnCalls.some((c) => c.join(" ").includes("--remove") && c.join(" ").includes("tcp:8888"))).toBe(true);
+    // Only marker-backed stale forwards should be removed.
+    expect(spawnCalls.some((c) => c.join(" ").includes("--remove tcp:9999"))).toBe(true);
+    expect(spawnCalls.some((c) => c.join(" ").includes("--remove tcp:8888"))).toBe(true);
+    expect(spawnCalls.some((c) => c.join(" ").includes("--remove tcp:27042"))).toBe(false);
+    expect(spawnCalls.some((c) => c.join(" ").includes("--remove tcp:19222"))).toBe(true);
     // stale auth tokens should be cleaned
     expect(spawnCalls.some((c) => c.join(" ").includes("rm -f") && c.join(" ").includes(".mds_auth_"))).toBe(true);
   });

@@ -254,12 +254,16 @@ export function registerTools(server: McpServer): void {
   // ── 2.2.11 terminate_app ──
   server.tool(
     "terminate_app",
-    "Terminates an app on the device",
+    "Terminates an app on the device after explicit confirmation",
     {
       device_id: z.string().regex(/^[\w\-.:]{1,256}$/),
       app_id: z.string().regex(/^[\w\-.:]{1,256}$/),
+      confirm: z.boolean().default(false),
     },
-    async ({ device_id, app_id }) => {
+    async ({ device_id, app_id, confirm }) => {
+      if (!confirm) {
+        return errorResult("terminate_app requires confirm=true");
+      }
       try {
         const device = await ensureDevice(device_id);
         const paramKey = device.platform === "ios" ? "bundleId" : "packageName";
@@ -294,17 +298,18 @@ export function registerTools(server: McpServer): void {
   // on-device server, so no ensureDevice/bootstrap here.
   server.tool(
     "install_app",
-    "Installs an app on the device from a file on the host: .apk for Android, .app bundle for iOS simulator, .app or .ipa for iOS real device. Replaces existing installs.",
+    "Installs an app from the host after explicit confirmation. May replace an existing installation.",
     {
       device_id: z.string().regex(/^[\w\-.:]{1,256}$/),
       app_path: z.string().min(1).max(4096),
+      confirm: z.boolean().default(false),
     },
-    async ({ device_id, app_path }) => {
+    async ({ device_id, app_path, confirm }) => {
+      if (!confirm) {
+        return errorResult("install_app requires confirm=true");
+      }
       try {
         const { platform, deviceType } = await detectPlatform(device_id);
-
-        // Validate the artifact before invoking host tooling. No shell is
-        // involved (spawn arrays), so path characters need no escaping.
         const stat = statSync(app_path, { throwIfNoEntry: false });
         if (!stat) {
           return errorResult(`No such file on the host: ${app_path}`);
@@ -341,12 +346,15 @@ export function registerTools(server: McpServer): void {
   // ── 2.2.13 run_code ──
   server.tool(
     "run_code",
-    "Execute test automation code on the device",
+    "Executes test automation code when MDMS_ENABLE_RUN_CODE=1",
     {
       device_id: z.string().regex(/^[\w\-.:]{1,256}$/),
       code: z.string().max(100_000),
     },
     async ({ device_id, code }) => {
+      if (process.env.MDMS_ENABLE_RUN_CODE !== "1") {
+        return errorResult("run_code is disabled; set MDMS_ENABLE_RUN_CODE=1 to enable it");
+      }
       try {
         const text = await proxyPostBody(device_id, "/exec", code);
         return textResult(text);

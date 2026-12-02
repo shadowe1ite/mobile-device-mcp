@@ -101,12 +101,16 @@ bun test                # Run the test suite
 
 ## Configuration
 
-| Environment Variable | Default | Description |
-|---------------------|---------|-------------|
+| Environment variable | Default | Description |
+|----------------------|---------|-------------|
 | `MDMS_PORT_ANDROID` | 18000 | Base port for Android on-device servers |
 | `MDMS_PORT_IOS` | 19000 | Base port for iOS on-device servers |
+| `MDMS_REQUEST_TIMEOUT_MS` | 120000 | Per-request timeout, capped at 300000 ms |
+| `MDMS_ENABLE_RUN_CODE` | unset | Set to `1` to enable on-device automation code execution |
 
-Ports are assigned sequentially — first Android device gets `18000`, second gets `18001`, and so on. Same for iOS starting at `19000`.
+Ports are assigned sequentially. `install_app` and `terminate_app` require
+`confirm: true`. Android cleanup removes only forwarding ports owned by this
+server, preserving unrelated tunnels such as Frida Gadget on `tcp:27042`.
 
 ## Acknowledgements
 

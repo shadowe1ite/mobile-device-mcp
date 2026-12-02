@@ -443,6 +443,7 @@ describe("cleanupDevice", () => {
       id: "test-android",
       platform: "android",
       port: 8080,
+      cdpPort: 8081,
       authToken: "tok",
       serverProcess: proc as any,
     };
@@ -451,9 +452,10 @@ describe("cleanupDevice", () => {
     expect(killMock).toHaveBeenCalledWith(-1234, "SIGTERM");
     expect(killMock).not.toHaveBeenCalledWith(-1234, "SIGKILL");
     expect(spawnCalls.some((c) => c.join(" ").includes("force-stop"))).toBe(true);
-    expect(spawnCalls.some((c) => c.join(" ").includes("--remove") && c.join(" ").includes("tcp:8080"))).toBe(true);
-    // Should NOT remove forwards for other devices
-    expect(spawnCalls.some((c) => c.join(" ").includes("--remove") && c.join(" ").includes("tcp:9090"))).toBe(false);
+    expect(spawnCalls.some((c) => c.join(" ").includes("--remove tcp:8080"))).toBe(true);
+    expect(spawnCalls.some((c) => c.join(" ").includes("--remove tcp:8081"))).toBe(true);
+    // Should NOT remove unrelated forwards.
+    expect(spawnCalls.some((c) => c.join(" ").includes("--remove tcp:9090"))).toBe(false);
 
     spawn.mockRestore();
     killMock.mockRestore();

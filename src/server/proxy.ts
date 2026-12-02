@@ -37,26 +37,35 @@ function authHeaders(device: RegisteredDevice): Record<string, string> {
   return { "Authorization": `Bearer ${device.authToken}` };
 }
 
-// Deliberately no client-side request timeout: an abort does not cancel
-// server-side work, so a timeout here only orphans in-flight work and poisons
-// the next request.
-// Detection coverage: a dead server fails fast (refused connection, closed
-// socket, exitCode in ensureDevice). A live-but-stuck server is not covered —
-// it relies on XCTest's internal bounds (~60s) and on XCTest killing hung
-// tests, which converts stuck into dead.
+const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
+const MAX_REQUEST_TIMEOUT_MS = 300_000;
+
+function requestTimeoutMs(): number {
+  const configured = Number(process.env.MDMS_REQUEST_TIMEOUT_MS);
+  if (!Number.isFinite(configured) || configured <= 0) {
+    return DEFAULT_REQUEST_TIMEOUT_MS;
+  }
+  return Math.min(Math.floor(configured), MAX_REQUEST_TIMEOUT_MS);
+}
+
 async function executeRequest(device: RegisteredDevice, req: ProxyRequest): Promise<Response> {
   const headers = authHeaders(device);
+  const signal = AbortSignal.timeout(requestTimeoutMs());
   if (req.method === "GET") {
-    return fetch(buildUrl(device.port, req.path), { headers });
+    return fetch(buildUrl(device.port, req.path), { headers, signal });
   }
   if ("queryParams" in req) {
-    return fetch(buildUrl(device.port, req.path, req.queryParams), { method: "POST", headers });
+    return fetch(buildUrl(device.port, req.path, req.queryParams), {
+      method: "POST",
+      headers,
+      signal,
+    });
   }
-  // POST with body
   return fetch(buildUrl(device.port, req.path), {
     method: "POST",
     headers: { ...headers, "Content-Type": "text/plain" },
     body: req.body,
+    signal,
   });
 }
 

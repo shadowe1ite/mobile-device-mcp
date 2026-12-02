@@ -86,6 +86,7 @@ afterAll(() => {
 beforeEach(() => {
   lastRequest = null;
   serverResponses = {};
+  delete process.env.MDMS_ENABLE_RUN_CODE;
   setDevicePlatform("android");
 });
 
@@ -215,15 +216,33 @@ describe("launch_app", () => {
 
 describe("terminate_app", () => {
   test("uses packageName for Android", async () => {
-    await callTool("terminate_app", { device_id: DEVICE_ID, app_id: "com.example.app" });
+    await callTool("terminate_app", {
+      device_id: DEVICE_ID,
+      app_id: "com.example.app",
+      confirm: true,
+    });
     expect(lastRequest!.path).toBe("/terminateApp");
     expect(lastRequest!.params.packageName).toBe("com.example.app");
   });
 
   test("uses bundleId for iOS", async () => {
     setDevicePlatform("ios");
-    await callTool("terminate_app", { device_id: DEVICE_ID, app_id: "com.example.app" });
+    await callTool("terminate_app", {
+      device_id: DEVICE_ID,
+      app_id: "com.example.app",
+      confirm: true,
+    });
     expect(lastRequest!.params.bundleId).toBe("com.example.app");
+  });
+
+  test("requires explicit confirmation", async () => {
+    const result = await callTool("terminate_app", {
+      device_id: DEVICE_ID,
+      app_id: "com.example.app",
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("confirm=true");
+    expect(lastRequest).toBeNull();
   });
 });
 
@@ -237,7 +256,15 @@ describe("tap", () => {
 });
 
 describe("run_code", () => {
-  test("sends code as body to /exec", async () => {
+  test("is disabled by default", async () => {
+    const result = await callTool("run_code", { device_id: DEVICE_ID, code: "1 + 1" });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("MDMS_ENABLE_RUN_CODE=1");
+    expect(lastRequest).toBeNull();
+  });
+
+  test("sends code when explicitly enabled", async () => {
+    process.env.MDMS_ENABLE_RUN_CODE = "1";
     serverResponses["/exec"] = { body: '{"result":"42","logs":[]}' };
     const result = await callTool("run_code", { device_id: DEVICE_ID, code: "1 + 1" });
     expect(lastRequest!.path).toBe("/exec");
@@ -346,6 +373,17 @@ describe("list_apps", () => {
   });
 });
 
+describe("install_app", () => {
+  test("requires explicit confirmation before inspecting the host path", async () => {
+    const result = await callTool("install_app", {
+      device_id: DEVICE_ID,
+      app_path: "/does/not/exist.apk",
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("confirm=true");
+  });
+});
+
 describe("error handling", () => {
   test("returns isError on server error", async () => {
     serverResponses["/tap"] = { body: "Internal error", status: 500 };
@@ -406,7 +444,11 @@ describe("error handling", () => {
 
   test("terminate_app error returns isError", async () => {
     serverResponses["/terminateApp"] = { body: "Not running", status: 500 };
-    const result = await callTool("terminate_app", { device_id: DEVICE_ID, app_id: "com.bad" });
+    const result = await callTool("terminate_app", {
+      device_id: DEVICE_ID,
+      app_id: "com.bad",
+      confirm: true,
+    });
     expect(result.isError).toBe(true);
   });
 
@@ -418,6 +460,7 @@ describe("error handling", () => {
 
   test("run_code error returns isError", async () => {
     serverResponses["/exec"] = { body: "fail", status: 500 };
+    process.env.MDMS_ENABLE_RUN_CODE = "1";
     const result = await callTool("run_code", { device_id: DEVICE_ID, code: "x" });
     expect(result.isError).toBe(true);
   });

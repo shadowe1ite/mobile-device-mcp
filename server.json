@@ -32,6 +32,17 @@
       "isRequired": false,
       "isSecret": false,
       "default": "19000"
+    },
+    {
+      "name": "MDMS_REQUEST_TIMEOUT_MS",
+      "isRequired": false,
+      "isSecret": false,
+      "default": "120000"
+    },
+    {
+      "name": "MDMS_ENABLE_RUN_CODE",
+      "isRequired": false,
+      "isSecret": false
     }
   ]
 }

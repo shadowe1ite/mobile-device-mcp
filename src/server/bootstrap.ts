@@ -10,6 +10,7 @@ import {
   removeDevice,
   cleanupDevice,
   detectPlatform,
+  runCommand,
 } from "./devices.js";
 import {
   allocateAndroidPort,
@@ -105,14 +106,11 @@ async function bootstrapAndroid(deviceId: string): Promise<void> {
   let serverProcess: Subproc | undefined;
   let cdpPort: number | undefined;
   try {
-    // Install APKs
     const apks = readdirSync(DRIVERS_ANDROID).filter((f) => f.endsWith(".apk"));
     for (const apk of apks) {
-      const proc = spawn(["adb", "-s", deviceId, "install", "-r", "-g", join(DRIVERS_ANDROID, apk)], {
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      await proc.exited;
+      await runCommand([
+        "adb", "-s", deviceId, "install", "-r", "-g", join(DRIVERS_ANDROID, apk),
+      ]);
     }
 
     // Forward host port to device server
@@ -144,6 +142,7 @@ async function bootstrapAndroid(deviceId: string): Promise<void> {
       id: deviceId,
       platform: "android",
       port,
+      cdpPort,
       authToken,
       serverProcess,
     });
@@ -165,26 +164,37 @@ async function bootstrapAndroid(deviceId: string): Promise<void> {
 }
 
 async function cleanupStaleAndroid(deviceId: string): Promise<void> {
-  // Kill any leftover instrumentation from a previous MCP instance
   await runAdb(deviceId, "shell", "am", "force-stop", "dev.uitreeserver.test");
-  // Remove stale CDP reverse (device:9222 → host)
   try { await runAdb(deviceId, "reverse", "--remove", "tcp:9222"); } catch { /* no reverse to remove */ }
-  // Remove all stale adb forwards for this device
+
+  // Marker files identify forwards created by a previous MCP instance. Never
+  // remove unrelated forwards such as a Frida Gadget tunnel on tcp:27042.
   try {
-    const proc = spawn(["adb", "-s", deviceId, "forward", "--list"], { stdout: "pipe", stderr: "pipe" });
-    const output = await new Response(proc.stdout).text();
-    await proc.exited;
+    const output = await runCommand([
+      "adb", "-s", deviceId, "shell", "ls", "/data/local/tmp/.mds_auth_*",
+    ]);
+    const ports = new Set(
+      Array.from(output.matchAll(/\.mds_auth_(\d+)/g), (match) => Number(match[1])),
+    );
+    for (const port of ports) {
+      if (Number.isInteger(port) && port > 0 && port <= 65535) {
+        await runAdb(deviceId, "forward", "--remove", `tcp:${port}`);
+      }
+    }
+  } catch { /* no stale marker files */ }
+
+  // CDP forwards have a distinctive destination and no marker file.
+  try {
+    const output = await runCommand(["adb", "-s", deviceId, "forward", "--list"]);
     for (const line of output.split("\n")) {
-      // adb forward --list returns ALL devices; only remove ours
       if (!line.startsWith(deviceId + " ")) continue;
-      const match = line.match(/^\S+\s+(tcp:\d+)/);
+      const match = line.match(/^\S+\s+(tcp:\d+)\s+localabstract:chrome_devtools_remote$/);
       if (match) {
         await runAdb(deviceId, "forward", "--remove", match[1]);
       }
     }
   } catch { /* adb not available */ }
-  // Clean up any leftover auth token files
-  await runAdb(deviceId, "shell", "rm -f /data/local/tmp/.mds_auth_*");
+  try { await runAdb(deviceId, "shell", "rm", "-f", "/data/local/tmp/.mds_auth_*"); } catch { /* best effort */ }
 }
 
 async function setupCdpForwarding(deviceId: string): Promise<number> {
@@ -216,11 +226,7 @@ async function setupCdpForwarding(deviceId: string): Promise<number> {
 }
 
 async function runAdb(deviceId: string, ...args: string[]): Promise<void> {
-  const proc = spawn(["adb", "-s", deviceId, ...args], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  await proc.exited;
+  await runCommand(["adb", "-s", deviceId, ...args]);
 }
 
 // ── iOS bootstrap ──
